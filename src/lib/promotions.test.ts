@@ -9,6 +9,7 @@ vi.mock("@/db", () => ({ getDb: () => db }));
 import {
   PromotionConflictError,
   PromotionNotFoundError,
+  promotionUpdateSchema,
   createPromotion,
   deletePromotion,
   duplicatePromotion,
@@ -41,6 +42,7 @@ function chain<T>(result: T) {
     set: vi.fn().mockReturnThis(),
     from: vi.fn().mockReturnThis(),
     where: vi.fn().mockReturnThis(),
+    for: vi.fn().mockReturnThis(),
     orderBy: vi.fn().mockResolvedValue(result),
     limit: vi.fn().mockResolvedValue(result),
     returning: vi.fn().mockResolvedValue(result),
@@ -139,10 +141,45 @@ describe("promotion service", () => {
 
   it("updates a promotion by partner and id", async () => {
     const query = chain([promotion]);
-    db.update = vi.fn().mockReturnValue(query);
+    const tx = { select: vi.fn().mockReturnValue(chain([promotion])), update: vi.fn().mockReturnValue(query) };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
 
     await expect(updatePromotion(partnerId, promotion.id, { status: "paused" })).resolves.toEqual(promotion);
-    expect(db.update).toHaveBeenCalledOnce();
+    expect(tx.update).toHaveBeenCalledOnce();
+  });
+
+  it("accepts a partial probability update when stored points keep the effective configuration valid", async () => {
+    const stored = { ...promotion, pointsPerParticipation: 20 };
+    const updated = { ...stored, mainPrizeProbability: 80 };
+    const selectQuery = chain([stored]);
+    const updateQuery = chain([updated]);
+    const tx = { select: vi.fn().mockReturnValue(selectQuery), update: vi.fn().mockReturnValue(updateQuery) };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+    const input = promotionUpdateSchema.parse({ mainPrizeProbability: 80 });
+
+    await expect(updatePromotion(partnerId, promotion.id, input)).resolves.toEqual(updated);
+    expect(selectQuery.where).toHaveBeenCalledOnce();
+  });
+
+  it("rejects a partial probability update when stored points leave the effective configuration invalid", async () => {
+    const selectQuery = chain([promotion]);
+    const update = vi.fn();
+    const tx = { select: vi.fn().mockReturnValue(selectQuery), update };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+    const input = { mainPrizeProbability: 80 };
+
+    await expect(updatePromotion(partnerId, promotion.id, input)).rejects.toMatchObject({ name: "ZodError" });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it("does not read or update a promotion outside the partner", async () => {
+    const selectQuery = chain([]);
+    const update = vi.fn();
+    const tx = { select: vi.fn().mockReturnValue(selectQuery), update };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+
+    await expect(updatePromotion(partnerId, promotion.id, { status: "paused" })).rejects.toBeInstanceOf(PromotionNotFoundError);
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("deletes a promotion by partner and id", async () => {

@@ -91,7 +91,6 @@ export async function scratchPromotion(promotion: Promotion, scrapedAt = new Dat
     if (awardsMainPrize) {
       await tx.update(promotions).set({
         mainPrizeRedemptions: sql`${promotions.mainPrizeRedemptions} + 1`,
-        status: current.mainPrizeRedemptions + 1 >= current.mainPrizeMaxRedemptions ? "ended" : current.status,
         updatedAt: scrapedAt,
       }).where(and(eq(promotions.id, current.id), eq(promotions.partnerId, current.partnerId)));
     }

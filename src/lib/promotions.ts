@@ -7,6 +7,13 @@ import { getDb } from "@/db";
 import { promotions, type Promotion } from "@/db/schema";
 
 const promotionStatusSchema = z.enum(["draft", "active", "paused", "ended"]);
+const promotionPrizeConfigurationSchema = z.object({
+  mainPrizeProbability: z.number().int().min(0).max(100),
+  pointsPerParticipation: z.number().int().min(0).max(100),
+}).refine((value) => value.mainPrizeProbability === 100 || value.pointsPerParticipation > 0, {
+  message: "Points per participation are required when the main prize probability is below 100",
+  path: ["pointsPerParticipation"],
+});
 
 export const promotionCreateSchema = z
   .object({
@@ -48,10 +55,6 @@ export const promotionUpdateSchema = z
   .refine((value) => !value.startsAt || !value.endsAt || value.endsAt > value.startsAt, {
     message: "endsAt must be after startsAt",
     path: ["endsAt"],
-  })
-  .refine((value) => value.mainPrizeProbability === undefined || value.mainPrizeProbability === 100 || (value.pointsPerParticipation ?? 0) > 0, {
-    message: "Points per participation are required when the main prize probability is below 100",
-    path: ["pointsPerParticipation"],
   });
 
 export type PromotionCreateInput = z.infer<typeof promotionCreateSchema>;
@@ -124,13 +127,21 @@ export async function duplicatePromotion(partnerId: string, id: string): Promise
 
 export async function updatePromotion(partnerId: string, id: string, input: PromotionUpdateInput): Promise<Promotion> {
   try {
-    const [promotion] = await getDb()
-      .update(promotions)
-      .set({ ...input, updatedAt: new Date() })
-      .where(and(eq(promotions.id, id), eq(promotions.partnerId, partnerId)))
-      .returning();
-    if (!promotion) throw new PromotionNotFoundError();
-    return promotion;
+    return await getDb().transaction(async (tx) => {
+      const [current] = await tx.select().from(promotions)
+        .where(and(eq(promotions.id, id), eq(promotions.partnerId, partnerId)))
+        .for("update")
+        .limit(1);
+      if (!current) throw new PromotionNotFoundError();
+
+      promotionPrizeConfigurationSchema.parse({ ...current, ...input });
+      const [promotion] = await tx.update(promotions)
+        .set({ ...input, updatedAt: new Date() })
+        .where(and(eq(promotions.id, id), eq(promotions.partnerId, partnerId)))
+        .returning();
+      if (!promotion) throw new PromotionNotFoundError();
+      return promotion;
+    });
   } catch (error) {
     if (error instanceof PromotionNotFoundError) throw error;
     if (isMainPrizeLimitConflict(error)) throw new PromotionLimitError();

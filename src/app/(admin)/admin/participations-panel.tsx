@@ -58,8 +58,7 @@ export default function ParticipationsPanel() {
       });
       const body = await response.json();
       if (!response.ok) {
-        if (body.code === "POINTS_LIMIT_REACHED") {
-          setItems((current) => current.filter((item) => item.id !== id));
+        if (body.code === "POINTS_LIMIT_REACHED" || body.code === "POINTS_REDEMPTION_PENDING") {
           setPointsNotice(body.error);
           return;
         }

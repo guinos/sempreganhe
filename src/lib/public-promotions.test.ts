@@ -1,10 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { db, available } = vi.hoisted(() => ({ db: {} as Record<string, unknown>, available: vi.fn() }));
+const { db } = vi.hoisted(() => ({ db: {} as Record<string, unknown> }));
 
 vi.mock("server-only", () => ({}));
 vi.mock("@/db", () => ({ getDb: () => db }));
-vi.mock("@/domain/promotion", () => ({ isPromotionAvailable: available }));
 
 import { findPublicPromotion, scratchPromotion, redeemParticipation, PublicPromotionNotFoundError } from "./public-promotions";
 
@@ -21,30 +20,72 @@ function query<T>(result: T) {
 }
 
 beforeEach(() => vi.clearAllMocks());
+afterEach(() => vi.restoreAllMocks());
 
 describe("public promotion flow", () => {
   it("only exposes an active promotion", async () => {
     db.select = vi.fn().mockReturnValue(query([promotion]));
-    available.mockReturnValue(false);
 
-    await expect(findPublicPromotion("QUARTA")).rejects.toBeInstanceOf(PublicPromotionNotFoundError);
+    await expect(findPublicPromotion("QUARTA", new Date("2026-10-19T12:00:00Z"))).resolves.toEqual(promotion);
+
+    db.select = vi.fn().mockReturnValue(query([{ ...promotion, status: "ended" as const }]));
+    await expect(findPublicPromotion("QUARTA", new Date("2026-10-19T12:00:00Z"))).rejects.toBeInstanceOf(PublicPromotionNotFoundError);
   });
 
   it("copies the configured prize when the customer scratches", async () => {
-    available.mockReturnValue(true);
     const created = { ...promotion, id: "participation-1", publicToken: "token-1", rewardType: "main_prize" as const, pointsAwarded: 0, status: "pending_registration" as const };
     const select = query([promotion]);
     const insert = query([created]);
     const tx = { select: vi.fn().mockReturnValue(select), insert: vi.fn().mockReturnValue(insert), update: vi.fn().mockReturnValue(query([])) };
     db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
 
-    await expect(scratchPromotion(promotion)).resolves.toEqual(created);
+    await expect(scratchPromotion(promotion, new Date("2026-10-19T12:00:00Z"))).resolves.toEqual(created);
     expect(insert.values).toHaveBeenCalledWith(expect.objectContaining({
       partnerId: promotion.partnerId,
       promotionId: promotion.id,
       prizeDescription: promotion.prizeDescription,
       status: "pending_registration",
     }));
+  });
+
+  it("keeps the promotion active after the final main prize so later scratches can win points", async () => {
+    let current = { ...promotion, pointsPerParticipation: 20, status: "active" as "active" | "ended" };
+    const participations: Array<Record<string, unknown>> = [];
+    const select = query([current]);
+    select.limit = vi.fn(async () => [current]);
+    const insert = {
+      values: vi.fn((values: Record<string, unknown>) => {
+        participations.push({ ...values, id: `participation-${participations.length + 1}` });
+        return insert;
+      }),
+      returning: vi.fn(async () => [participations.at(-1)]),
+    };
+    const update = {
+      set: vi.fn((values: { status?: "active" | "ended"; updatedAt: Date }) => {
+        current = { ...current, mainPrizeRedemptions: current.mainPrizeRedemptions + 1, status: values.status ?? current.status, updatedAt: values.updatedAt };
+        return update;
+      }),
+      where: vi.fn().mockResolvedValue([]),
+    };
+    const tx = {
+      select: vi.fn().mockReturnValue(select),
+      insert: vi.fn().mockReturnValue(insert),
+      update: vi.fn().mockReturnValue(update),
+    };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const scrapedAt = new Date("2026-10-19T12:00:00Z");
+
+    const mainPrize = await scratchPromotion(current, scrapedAt);
+    await expect(scratchPromotion(current, scrapedAt)).resolves.toMatchObject({
+      rewardType: "points",
+      pointsAwarded: 20,
+      prizeDescription: "20 pontos",
+    });
+
+    expect(mainPrize.rewardType).toBe("main_prize");
+    expect(current.mainPrizeRedemptions).toBe(1);
+    expect(current.status).toBe("active");
   });
 
   it("reuses the customer within the same partner when redeeming", async () => {

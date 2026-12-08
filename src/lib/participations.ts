@@ -3,7 +3,7 @@ import "server-only";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { customerPointBalances, customerPointsLedger, customers, participations, promotionCustomerUsage, promotions } from "@/db/schema";
+import { customerPointBalances, customerPointsLedger, customers, participations, pointRedemptions, promotionCustomerUsage, promotions } from "@/db/schema";
 
 export const participationActionSchema = z.object({ action: z.enum(["confirm", "reject"]) });
 
@@ -54,6 +54,24 @@ export async function updateParticipationStatus(
     )).returning();
     if (!participation) return undefined;
     if (action === "confirm" && participation.rewardType === "points" && participation.customerId && participation.pointsAwarded > 0) {
+      const [currentBalance] = await tx.select({ availablePoints: customerPointBalances.availablePoints })
+        .from(customerPointBalances)
+        .where(and(eq(customerPointBalances.partnerId, partnerId), eq(customerPointBalances.customerId, participation.customerId)))
+        .for("update")
+        .limit(1);
+      if (currentBalance) {
+        const [pendingRedemption] = await tx.select({ id: pointRedemptions.id })
+          .from(pointRedemptions)
+          .where(and(
+            eq(pointRedemptions.partnerId, partnerId),
+            eq(pointRedemptions.customerId, participation.customerId),
+            eq(pointRedemptions.status, "pending"),
+          ))
+          .limit(1);
+        if (pendingRedemption) {
+          throw new ParticipationActionError("Resolva o resgate de pontos pendente antes de confirmar novos pontos.", "POINTS_REDEMPTION_PENDING");
+        }
+      }
       const [balance] = await tx.insert(customerPointBalances).values({
         partnerId,
         customerId: participation.customerId,
@@ -68,7 +86,7 @@ export async function updateParticipationStatus(
         },
         where: sql`${customerPointBalances.availablePoints} + ${participation.pointsAwarded} <= 100`,
       }).returning();
-      if (!balance) throw new ParticipationActionError("O customer atingiu 100 pontos. Ele precisa resgatar uma recompensa antes de acumular mais pontos.", "POINTS_LIMIT_REACHED");
+      if (!balance) throw new ParticipationActionError("O saldo não pode ultrapassar 100 pontos. O customer precisa ter espaço suficiente para receber este crédito.", "POINTS_LIMIT_REACHED");
       await tx.insert(customerPointsLedger).values({
         partnerId,
         customerId: participation.customerId,
