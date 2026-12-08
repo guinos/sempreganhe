@@ -88,6 +88,30 @@ describe("public promotion flow", () => {
     expect(current.status).toBe("active");
   });
 
+  it("ends the promotion at the main-prize cap when no points fallback is configured", async () => {
+    let current = { ...promotion, status: "active" as "active" | "ended" };
+    const select = query([current]);
+    select.limit = vi.fn(async () => [current]);
+    const created = { ...current, id: "participation-1", rewardType: "main_prize" as const, pointsAwarded: 0, status: "pending_registration" as const };
+    const insert = { values: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([created]) };
+    const update = {
+      set: vi.fn((values: { status?: "active" | "ended"; updatedAt: Date }) => {
+        current = { ...current, mainPrizeRedemptions: current.mainPrizeRedemptions + 1, status: values.status ?? current.status, updatedAt: values.updatedAt };
+        return update;
+      }),
+      where: vi.fn().mockResolvedValue([]),
+    };
+    const tx = { select: vi.fn().mockReturnValue(select), insert: vi.fn().mockReturnValue(insert), update: vi.fn().mockReturnValue(update) };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+    vi.spyOn(Math, "random").mockReturnValue(0);
+
+    await expect(scratchPromotion(current, new Date("2026-10-19T12:00:00Z"))).resolves.toMatchObject({ rewardType: "main_prize" });
+
+    expect(current.mainPrizeRedemptions).toBe(1);
+    expect(current.status).toBe("ended");
+    expect(update.set).toHaveBeenCalledWith(expect.objectContaining({ status: "ended" }));
+  });
+
   it("reuses the customer within the same partner when redeeming", async () => {
     const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
   const participation = { id: "participation-1", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "token-1", prizeDescription: "Ganhe um chopp", rewardType: "main_prize" as const, pointsAwarded: 0, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };

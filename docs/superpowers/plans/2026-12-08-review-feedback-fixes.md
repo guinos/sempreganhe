@@ -132,17 +132,17 @@ Expected: point-award and redemption tests pass with no balance/ledger above 100
 - Review: `docs/roadmap.md` (should remain explicit that 100 is the maximum)
 - Review: all source/test diffs from Tasks 1–3
 
-- [ ] **Step 1: Run focused regressions together**
+- [x] **Step 1: Run focused regressions together**
 
 Run: `pnpm vitest run src/lib/public-promotions.test.ts src/lib/promotions.test.ts src/lib/participations.test.ts src/lib/point-redemptions.test.ts src/lib/customer-dashboard.test.ts src/app/api/admin/promotions/[id]/route.test.ts`
 Expected: all focused suites pass.
 
-- [ ] **Step 2: Run repository verification**
+- [x] **Step 2: Run repository verification**
 
 Run: `pnpm check`
 Expected: exits 0. If Next.js SecurityFatalError blocks the build, report the precise block; do not bypass or upgrade Next.js as part of this feedback scope.
 
-- [ ] **Step 3: Review scope and push to the existing PR branch**
+- [x] **Step 3: Review scope and push to the existing PR branch**
   - Confirm no unrelated files (including `.vitest/`) are staged.
   - Commit the implementation with the repository's conventional style and push `staging` to update the existing release PR.
   - Reply to and resolve all four feedback comments; explain that the above-100 recommendation is incompatible with the cap and that reservation prevents a pending rejection refund from exceeding it.
