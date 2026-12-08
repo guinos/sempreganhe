@@ -6,6 +6,7 @@ const { partnerRegistrationSchema, registerPartner, PartnerRegistrationConflictE
   PartnerRegistrationConflictError: class extends Error {},
 }));
 
+vi.mock("server-only", () => ({}));
 vi.mock("@/lib/onboarding", () => ({ partnerRegistrationSchema, registerPartner, PartnerRegistrationConflictError }));
 
 import { POST } from "./route";
