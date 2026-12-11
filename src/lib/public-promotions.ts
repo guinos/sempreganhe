@@ -41,10 +41,9 @@ export class ParticipationRejectedError extends Error {
   }
 }
 
-export async function findPublicParticipation(publicToken: string): Promise<Pick<Participation, "status" | "prizeDescription">> {
+export async function findPublicParticipation(publicToken: string): Promise<Pick<Participation, "status">> {
   const [participation] = await getDb().select({
     status: participations.status,
-    prizeDescription: participations.prizeDescription,
   }).from(participations).where(eq(participations.publicToken, publicToken)).limit(1);
   if (!participation) throw new ParticipationNotFoundError();
   return participation;

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, PointerEvent as ReactPointerEvent } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { buildWhatsAppRedemptionUrl } from "@/lib/whatsapp-link";
 import styles from "./public-scratch-card.module.css";
 
@@ -10,6 +11,8 @@ type ParticipationStatus = "pending_registration" | "pending_confirmation" | "re
 type State = {
   title: string;
   prizeDescription?: string;
+  rewardType?: "main_prize" | "points";
+  pointsAwarded?: number;
   publicToken?: string;
   status?: ParticipationStatus;
   whatsappCountryCode?: string | null;
@@ -31,8 +34,7 @@ export default function PublicScratchCard({ code }: { code: string }) {
   const [form, setForm] = useState({ name: "", phone: "" });
   const [error, setError] = useState("");
   const [scratched, setScratched] = useState(false);
-  const [showRedemptionForm, setShowRedemptionForm] = useState(false);
-  const [rescueRequested, setRescueRequested] = useState(false);
+  const [registrationCompleted, setRegistrationCompleted] = useState(false);
   const [scratchProgress, setScratchProgress] = useState(0);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -210,7 +212,7 @@ export default function PublicScratchCard({ code }: { code: string }) {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error ?? "Não foi possível concluir o resgate.");
       setPromotion((current) => current ? { ...current, ...body.participation } : current);
-      setRescueRequested(true);
+      setRegistrationCompleted(true);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Não foi possível concluir o resgate.");
     } finally {
@@ -235,24 +237,21 @@ export default function PublicScratchCard({ code }: { code: string }) {
         <section className={styles.intro} aria-labelledby="promotion-title">
           <p className={styles.eyebrow}>Uma chance especial para você</p>
           <h1 className={styles.title} id="promotion-title">{promotion.title}</h1>
-          <p className={styles.description}>Raspe, descubra seu prêmio e aproveite esta promoção exclusiva.</p>
+          <p className={styles.description}>Raspe e informe seus dados para descobrir seu resultado nesta promoção.</p>
         </section>
 
         {!scratched ? <section className={styles.scratchColumn} aria-label="Área da raspadinha">
           <div className={styles.scratchFrame}>
             <div className={styles.scratchCard}>
               <div className={styles.prizeUnderlay}>
-                <div>
-                  <p className={styles.prizeKicker}>Seu prêmio</p>
-                  <p className={styles.prizeText}>{promotion.prizeDescription ?? "está esperando por você"}</p>
-                </div>
+                <div><p className={styles.prizeKicker}>Resultado protegido</p><p className={styles.prizeText}>Informe seus dados para revelar</p></div>
               </div>
-              <canvas aria-label="Marca SempreGanhe. Deslize o dedo para raspar e revelar o prêmio." className={styles.scratchCanvas} onPointerCancel={finishPointer} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={finishPointer} ref={canvasRef} />
+              <canvas aria-label="Marca SempreGanhe. Deslize o dedo para raspar e continuar." className={styles.scratchCanvas} onPointerCancel={finishPointer} onPointerDown={handlePointerDown} onPointerMove={handlePointerMove} onPointerUp={finishPointer} ref={canvasRef} />
             </div>
           </div>
-          <p className={styles.instruction}><span aria-hidden="true" className={styles.instructionIcon}>↗</span>Deslize o dedo para raspar e revelar seu prêmio.</p>
+          <p className={styles.instruction}><span aria-hidden="true" className={styles.instructionIcon}>↗</span>Deslize o dedo para raspar e continuar.</p>
           <div aria-label={`${Math.round(scratchProgress * 100)}% raspado`} className={styles.progressTrack} role="progressbar" aria-valuemax={100} aria-valuemin={0} aria-valuenow={Math.round(scratchProgress * 100)}><div className={styles.progressValue} style={{ width: `${Math.round(scratchProgress * 100)}%` }} /></div>
-        </section> : status === "redeemed" ? <div className={`${styles.statusCard} ${styles.statusSuccess}`} role="status"><h2>Prêmio resgatado!</h2><p>Apresente esta confirmação ao parceiro.</p></div> : status === "rejected" ? <div className={`${styles.statusCard} ${styles.statusError}`} role="status"><h2>Resgate não aprovado</h2><p>O parceiro não confirmou esta participação.</p></div> : rescueRequested ? <div className={`${styles.statusCard} ${styles.statusSuccess}`} role="status"><h2>Resgate solicitado</h2><p>Seu prêmio será enviado para seu WhatsApp.</p>{whatsappUrl ? <a className={styles.whatsappButton} href={whatsappUrl} rel="noreferrer" target="_blank">Ir para WhatsApp</a> : <p className={styles.whatsappUnavailable}>O WhatsApp deste negócio ainda não está configurado. Solicite o contato ao parceiro.</p>}</div> : status === "pending_confirmation" ? <div className={styles.statusCard} role="status"><h2>Aguardando confirmação</h2><p>O parceiro precisa confirmar seu pedido para liberar o prêmio.</p></div> : !showRedemptionForm ? <section className={styles.statusCard} aria-labelledby="prize-title"><p className={styles.eyebrow}>Parabéns</p><h2 id="prize-title">Você ganhou {promotion.prizeDescription}</h2><p>Seu prêmio está reservado. Informe seus dados para solicitar o resgate.</p><button className={styles.button} onClick={() => setShowRedemptionForm(true)} type="button">Solicitar resgate</button></section> : <form className={styles.redemptionCard} onSubmit={(event) => void register(event)}><p className={styles.eyebrow}>Último passo</p><h2>Resgate seu prêmio</h2><p>Preencha seus dados para enviar a solicitação ao parceiro.</p>{error ? <p aria-live="assertive" className={styles.error} role="alert">{error}</p> : null}<div className={styles.form}><label className={styles.field}>Nome<input aria-label="Nome" className={styles.input} placeholder="Como podemos chamar você?" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label className={styles.field}>Telefone<input aria-label="Telefone" className={styles.input} inputMode="tel" placeholder="(00) 00000-0000" required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label><button className={styles.button} disabled={isSubmitting} type="submit">{isSubmitting ? "Enviando..." : "Confirmar resgate"}</button></div></form>}
+        </section> : !registrationCompleted ? <form className={styles.redemptionCard} onSubmit={(event) => void register(event)}><p className={styles.eyebrow}>Último passo</p><h2>Descubra seu resultado</h2><p>Informe seus dados para ver o resultado da raspadinha.</p>{error ? <p aria-live="assertive" className={styles.error} role="alert">{error}</p> : null}<div className={styles.form}><label className={styles.field}>Nome<input aria-label="Nome" className={styles.input} placeholder="Como podemos chamar você?" required value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></label><label className={styles.field}>Telefone<input aria-label="Telefone" className={styles.input} inputMode="tel" placeholder="(00) 00000-0000" required value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} /></label><button className={styles.button} disabled={isSubmitting} type="submit">{isSubmitting ? "Enviando..." : "Ver meu resultado"}</button></div></form> : promotion.rewardType === "points" ? <section className={styles.statusCard} aria-labelledby="prize-title" role="status"><h2 id="prize-title">Você não ganhou o prêmio principal, mas acumulou {promotion.pointsAwarded} pontos. <Link className={styles.accountLink} href="/customer">Consulte seu saldo</Link></h2></section> : <div className={`${styles.statusCard} ${styles.statusSuccess}`} role="status"><h2>Você ganhou {promotion.prizeDescription}</h2><p>{status === "redeemed" ? "Prêmio resgatado! Apresente esta confirmação ao parceiro." : status === "rejected" ? "O parceiro não confirmou esta participação." : "Seu prêmio foi reservado. O parceiro precisa confirmar a solicitação."}</p><p><Link className={styles.accountLink} href="/customer">Crie sua conta ou consulte seu painel</Link></p>{whatsappUrl ? <a className={styles.whatsappButton} href={whatsappUrl} rel="noreferrer" target="_blank">Ir para WhatsApp</a> : <p className={styles.whatsappUnavailable}>O WhatsApp deste negócio ainda não está configurado. Solicite o contato ao parceiro.</p>}</div>}
       </div>
 
       <footer className={styles.footer}>Promoção que vira jogo.</footer>

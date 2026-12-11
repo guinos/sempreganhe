@@ -6,7 +6,8 @@ type Context = { params: Promise<{ token: string }> };
 
 export async function GET(_request: Request, context: Context) {
   try {
-    return NextResponse.json({ participation: await findPublicParticipation((await context.params).token) });
+    const participation = await findPublicParticipation((await context.params).token);
+    return NextResponse.json({ participation: { status: participation.status } });
   } catch (error) {
     if (error instanceof ParticipationNotFoundError) return NextResponse.json({ error: "Participation not found" }, { status: 404 });
     return NextResponse.json({ error: "Internal server error" }, { status: 500 });
@@ -21,6 +22,9 @@ export async function POST(request: Request, context: Context) {
     return NextResponse.json({
       participation: {
         status: result.participation.status,
+        prizeDescription: result.participation.prizeDescription,
+        rewardType: result.participation.rewardType,
+        pointsAwarded: result.participation.pointsAwarded,
         whatsappCountryCode: whatsapp?.countryCode ?? null,
         whatsappPhone: whatsapp?.phone ?? null,
       },

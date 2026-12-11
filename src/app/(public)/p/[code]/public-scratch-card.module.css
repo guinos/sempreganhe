@@ -209,6 +209,8 @@
 }
 
 .button:hover, .whatsappButton:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.accountLink { color: var(--gold-light); text-decoration: underline; text-underline-offset: 0.2em; }
+.accountLink:focus-visible { border-radius: 2px; outline: 3px solid var(--gold-light); outline-offset: 3px; }
 .button:focus-visible, .whatsappButton:focus-visible, .input:focus-visible { outline: 3px solid var(--gold-light); outline-offset: 3px; }
 .button:disabled { cursor: wait; opacity: 0.62; }
 
