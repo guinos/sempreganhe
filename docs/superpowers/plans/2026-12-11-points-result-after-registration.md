@@ -68,8 +68,8 @@
 
 ### Task 4: Verificar integração e preparar PR para staging
 
-- [ ] Rodar `pnpm check`.
-- [ ] Fazer três revisões locais: fluxo funcional/estados; exposição de dados nas APIs; acessibilidade/responsividade e regras de pontos.
-- [ ] Rever o diff, `git diff --check`, confirmar que `.vitest/` e segredos não foram incluídos.
+- [x] Rodar `pnpm check`.
+- [x] Fazer três revisões locais: fluxo funcional/estados; exposição de dados nas APIs; acessibilidade/responsividade e regras de pontos.
+- [x] Rever o diff, `git diff --check`, confirmar que `.vitest/` e segredos não foram incluídos.
 - [ ] Commitar em branch de feature baseada na staging, push e abrir PR de destino `staging`.
 - [ ] Aguardar checks e revisão final antes de integrar.
