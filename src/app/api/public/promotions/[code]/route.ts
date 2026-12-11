@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { findPublicPartnerWhatsapp, findPublicPromotion, PublicPromotionNotFoundError, scratchPromotion } from "@/lib/public-promotions";
+import { findPublicPromotion, PublicPromotionNotFoundError, scratchPromotion } from "@/lib/public-promotions";
 
 type Context = { params: Promise<{ code: string }> };
 
@@ -16,8 +16,7 @@ export async function POST(_request: Request, context: Context) {
   try {
     const promotion = await findPublicPromotion((await context.params).code);
     const participation = await scratchPromotion(promotion);
-    const whatsapp = await findPublicPartnerWhatsapp(promotion.partnerId);
-    return NextResponse.json({ participation: { publicToken: participation.publicToken, prizeDescription: participation.prizeDescription, status: participation.status, whatsappCountryCode: whatsapp?.countryCode ?? null, whatsappPhone: whatsapp?.phone ?? null } }, { status: 201 });
+    return NextResponse.json({ participation: { publicToken: participation.publicToken, status: participation.status } }, { status: 201 });
   } catch (error) {
     return handleError(error);
   }

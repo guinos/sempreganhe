@@ -4,7 +4,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { customers, participations, partners, promotionCustomerUsage, promotions, type Participation, type Promotion } from "@/db/schema";
+import { customerPointBalances, customerPointsLedger, customers, participations, partners, pointRedemptions, promotionCustomerUsage, promotions, type Participation, type Promotion } from "@/db/schema";
 import { isPromotionAvailable } from "@/domain/promotion";
 import { normalizePhone } from "@/lib/phone";
 
@@ -41,10 +41,23 @@ export class ParticipationRejectedError extends Error {
   }
 }
 
-export async function findPublicParticipation(publicToken: string): Promise<Pick<Participation, "status" | "prizeDescription">> {
+export class ParticipationPointsLimitError extends Error {
+  constructor() {
+    super("Customer points balance cannot exceed 100");
+    this.name = "ParticipationPointsLimitError";
+  }
+}
+
+export class ParticipationPointsRedemptionPendingError extends Error {
+  constructor() {
+    super("Customer has a pending points redemption");
+    this.name = "ParticipationPointsRedemptionPendingError";
+  }
+}
+
+export async function findPublicParticipation(publicToken: string): Promise<Pick<Participation, "status">> {
   const [participation] = await getDb().select({
     status: participations.status,
-    prizeDescription: participations.prizeDescription,
   }).from(participations).where(eq(participations.publicToken, publicToken)).limit(1);
   if (!participation) throw new ParticipationNotFoundError();
   return participation;
@@ -107,7 +120,10 @@ export async function redeemParticipation(
   completedAt = new Date(),
 ): Promise<{ participation: Participation; customer: typeof customers.$inferSelect }> {
   return getDb().transaction(async (tx) => {
-    const [participation] = await tx.select().from(participations).where(eq(participations.publicToken, publicToken)).limit(1);
+    const [participation] = await tx.select().from(participations)
+      .where(eq(participations.publicToken, publicToken))
+      .for("update")
+      .limit(1);
     if (!participation) throw new ParticipationNotFoundError();
     if (participation.status === "rejected") throw new ParticipationRejectedError();
     if ((participation.status === "pending_confirmation" || participation.status === "redeemed") && participation.customerId) {
@@ -149,11 +165,44 @@ export async function redeemParticipation(
       .limit(1);
     if (!promotion) throw new PublicPromotionNotFoundError();
 
+    const isPointsParticipation = participation.rewardType === "points";
+    let creditedPoints = 0;
+    if (isPointsParticipation) {
+      await tx.insert(customerPointBalances).values({
+        partnerId: participation.partnerId,
+        customerId: customer.id,
+        availablePoints: 0,
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      }).onConflictDoNothing({
+        target: [customerPointBalances.partnerId, customerPointBalances.customerId],
+      }).returning({ id: customerPointBalances.id });
+
+      const [currentBalance] = await tx.select({ availablePoints: customerPointBalances.availablePoints })
+        .from(customerPointBalances)
+        .where(and(eq(customerPointBalances.partnerId, participation.partnerId), eq(customerPointBalances.customerId, customer.id)))
+        .for("update")
+        .limit(1);
+      if (currentBalance) {
+        const [pendingRedemption] = await tx.select({ id: pointRedemptions.id })
+          .from(pointRedemptions)
+          .where(and(
+            eq(pointRedemptions.partnerId, participation.partnerId),
+            eq(pointRedemptions.customerId, customer.id),
+            eq(pointRedemptions.status, "pending"),
+          ))
+          .limit(1);
+        if (pendingRedemption) throw new ParticipationPointsRedemptionPendingError();
+        creditedPoints = Math.min(participation.pointsAwarded, 100 - currentBalance.availablePoints);
+      }
+    }
+
     const [updated] = await tx.update(participations).set({
       customerId: customer.id,
+      ...(isPointsParticipation ? { pointsAwarded: creditedPoints, prizeDescription: `${creditedPoints} pontos` } : {}),
       privacyAcceptedAt: completedAt,
       registeredAt: completedAt,
-      status: "pending_confirmation",
+      status: isPointsParticipation ? "redeemed" : "pending_confirmation",
       updatedAt: completedAt,
     }).where(and(eq(participations.id, participation.id), eq(participations.status, "pending_registration"), isNull(participations.customerId))).returning();
     if (!updated) return { participation, customer };
@@ -174,6 +223,30 @@ export async function redeemParticipation(
       where: sql`${promotionCustomerUsage.participationCount} < ${promotion.maxParticipationsPerCustomer}`,
     }).returning();
     if (!usage) throw new ParticipationLimitReachedError();
+
+    if (creditedPoints > 0) {
+      const [balance] = await tx.update(customerPointBalances).set({
+        availablePoints: sql`${customerPointBalances.availablePoints} + ${creditedPoints}`,
+        updatedAt: completedAt,
+      }).where(and(
+        eq(customerPointBalances.partnerId, participation.partnerId),
+        eq(customerPointBalances.customerId, customer.id),
+        sql`${customerPointBalances.availablePoints} + ${creditedPoints} <= 100`,
+      )).returning({ availablePoints: customerPointBalances.availablePoints });
+      if (!balance) throw new ParticipationPointsLimitError();
+      await tx.insert(customerPointsLedger).values({
+        partnerId: participation.partnerId,
+        customerId: customer.id,
+        participationId: participation.id,
+        entryType: "earned",
+        pointsDelta: creditedPoints,
+        balanceAfter: balance.availablePoints,
+        description: "Pontos por participação na promoção",
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      });
+    }
+
     return { participation: updated, customer };
   });
 }
