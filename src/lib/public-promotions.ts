@@ -4,7 +4,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { getDb } from "@/db";
-import { customers, participations, partners, promotionCustomerUsage, promotions, type Participation, type Promotion } from "@/db/schema";
+import { customerPointBalances, customerPointsLedger, customers, participations, partners, pointRedemptions, promotionCustomerUsage, promotions, type Participation, type Promotion } from "@/db/schema";
 import { isPromotionAvailable } from "@/domain/promotion";
 import { normalizePhone } from "@/lib/phone";
 
@@ -38,6 +38,20 @@ export class ParticipationRejectedError extends Error {
   constructor() {
     super("Participation was rejected");
     this.name = "ParticipationRejectedError";
+  }
+}
+
+export class ParticipationPointsLimitError extends Error {
+  constructor() {
+    super("Customer points balance cannot exceed 100");
+    this.name = "ParticipationPointsLimitError";
+  }
+}
+
+export class ParticipationPointsRedemptionPendingError extends Error {
+  constructor() {
+    super("Customer has a pending points redemption");
+    this.name = "ParticipationPointsRedemptionPendingError";
   }
 }
 
@@ -148,11 +162,12 @@ export async function redeemParticipation(
       .limit(1);
     if (!promotion) throw new PublicPromotionNotFoundError();
 
+    const isPointsParticipation = participation.rewardType === "points" && participation.pointsAwarded > 0;
     const [updated] = await tx.update(participations).set({
       customerId: customer.id,
       privacyAcceptedAt: completedAt,
       registeredAt: completedAt,
-      status: "pending_confirmation",
+      status: isPointsParticipation ? "redeemed" : "pending_confirmation",
       updatedAt: completedAt,
     }).where(and(eq(participations.id, participation.id), eq(participations.status, "pending_registration"), isNull(participations.customerId))).returning();
     if (!updated) return { participation, customer };
@@ -173,6 +188,54 @@ export async function redeemParticipation(
       where: sql`${promotionCustomerUsage.participationCount} < ${promotion.maxParticipationsPerCustomer}`,
     }).returning();
     if (!usage) throw new ParticipationLimitReachedError();
+
+    if (isPointsParticipation) {
+      const [currentBalance] = await tx.select({ availablePoints: customerPointBalances.availablePoints })
+        .from(customerPointBalances)
+        .where(and(eq(customerPointBalances.partnerId, participation.partnerId), eq(customerPointBalances.customerId, customer.id)))
+        .for("update")
+        .limit(1);
+      if (currentBalance) {
+        const [pendingRedemption] = await tx.select({ id: pointRedemptions.id })
+          .from(pointRedemptions)
+          .where(and(
+            eq(pointRedemptions.partnerId, participation.partnerId),
+            eq(pointRedemptions.customerId, customer.id),
+            eq(pointRedemptions.status, "pending"),
+          ))
+          .limit(1);
+        if (pendingRedemption) throw new ParticipationPointsRedemptionPendingError();
+      }
+
+      const [balance] = await tx.insert(customerPointBalances).values({
+        partnerId: participation.partnerId,
+        customerId: customer.id,
+        availablePoints: participation.pointsAwarded,
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      }).onConflictDoUpdate({
+        target: [customerPointBalances.partnerId, customerPointBalances.customerId],
+        set: {
+          availablePoints: sql`${customerPointBalances.availablePoints} + ${participation.pointsAwarded}`,
+          updatedAt: completedAt,
+        },
+        where: sql`${customerPointBalances.availablePoints} + ${participation.pointsAwarded} <= 100`,
+      }).returning();
+      if (!balance) throw new ParticipationPointsLimitError();
+
+      await tx.insert(customerPointsLedger).values({
+        partnerId: participation.partnerId,
+        customerId: customer.id,
+        participationId: participation.id,
+        entryType: "earned",
+        pointsDelta: participation.pointsAwarded,
+        balanceAfter: balance.availablePoints,
+        description: "Pontos por participação na promoção",
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      });
+    }
+
     return { participation: updated, customer };
   });
 }

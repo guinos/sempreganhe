@@ -15,7 +15,7 @@
 - Preservar a ordem: raspar primeiro; informar nome e telefone depois; revelar somente após o cadastro bem-sucedido.
 - Copy de pontos: “Você não ganhou o prêmio principal, mas acumulou X pontos. Consulte seu saldo”.
 - O link para cadastro/login de conta usa `/customer` relativo ao domínio atual.
-- Pontos só entram no saldo disponível após confirmação do parceiro; teto de 100 permanece.
+- Pontos entram no saldo e no ledger na transação de cadastro, sem aprovação do parceiro; prêmio principal continua com aprovação; teto de 100 permanece.
 - Não adicionar migração nem dependência.
 
 ## Foco de revisão
@@ -36,11 +36,11 @@
 - Modificar: `src/app/api/public/participations/[token]/route.ts`
 - Criar testes de rota para as duas rotas públicas.
 
-- [ ] Adicionar teste RED: `POST` de raspagem retorna token/status sem descrição/tipo/pontos.
-- [ ] Adicionar teste RED: `GET` de status não retorna dados do prêmio.
-- [ ] Adicionar teste RED: `POST` de cadastro bem-sucedido retorna o resultado; incluir caso de pontos com a quantidade.
-- [ ] Implementar respostas mínimas mantendo erros, WhatsApp e escopo atuais.
-- [ ] Executar os testes focados e confirmar GREEN.
+- [x] Adicionar teste RED: `POST` de raspagem retorna token/status sem descrição/tipo/pontos.
+- [x] Adicionar teste RED: `GET` de status não retorna dados do prêmio.
+- [x] Adicionar teste RED: `POST` de cadastro bem-sucedido retorna o resultado; incluir caso de pontos com a quantidade.
+- [x] Implementar respostas mínimas mantendo erros, WhatsApp e escopo atuais.
+- [x] Executar os testes focados e confirmar GREEN.
 
 ### Task 2: Mostrar cadastro após raspagem e prêmio após sucesso
 
@@ -48,13 +48,25 @@
 - Modificar: `src/app/(public)/p/[code]/public-scratch-card.tsx`
 - Modificar: `src/app/(public)/p/[code]/public-scratch-card.module.css`
 
-- [ ] Alterar o estado da tela: após a resposta do scratch, mostrar nome/telefone; só mostrar resultado após resposta bem-sucedida do cadastro.
-- [ ] Em pontos, mostrar a frase aprovada e link acessível para `/customer`.
-- [ ] Em prêmio principal, manter descrição e link `/customer`, além do fluxo de WhatsApp/resgate existente.
-- [ ] Tratar erros/loading sem revelar o resultado nem permitir raspagens repetidas acidentais.
-- [ ] Executar os testes focados e revisar responsividade/acessibilidade manualmente pelo JSX/CSS.
+- [x] Alterar o estado da tela: após a resposta do scratch, mostrar nome/telefone; só mostrar resultado após resposta bem-sucedida do cadastro.
+- [x] Em pontos, mostrar a frase aprovada e link acessível para `/customer`.
+- [x] Em prêmio principal, manter descrição e link `/customer`, além do fluxo de WhatsApp/resgate existente.
+- [x] Tratar erros/loading sem revelar o resultado nem permitir raspagens repetidas acidentais.
+- [x] Executar os testes focados e revisar responsividade/acessibilidade manualmente pelo JSX/CSS.
 
-### Task 3: Verificar integração e preparar PR para staging
+### Task 3: Creditar pontos imediatamente após cadastro
+
+**Arquivos:**
+- Modificar: `src/lib/public-promotions.ts`
+- Modificar: `src/app/api/public/participations/[token]/route.ts`
+- Modificar testes de serviço e rota.
+
+- [x] Adicionar teste RED provando que cadastro de prêmio em pontos soma saldo, cria ledger e conclui a participação.
+- [x] Registrar saldo e ledger na mesma transação, mantendo teto 100 e guardas de resgate pendente.
+- [x] Preservar status de confirmação para prêmio principal.
+- [ ] Confirmar regra de overflow acima de 100 com a pessoa usuária.
+
+### Task 4: Verificar integração e preparar PR para staging
 
 - [ ] Rodar `pnpm check`.
 - [ ] Fazer três revisões locais: fluxo funcional/estados; exposição de dados nas APIs; acessibilidade/responsividade e regras de pontos.

@@ -127,4 +127,32 @@ describe("public promotion flow", () => {
     expect(tx.update).toHaveBeenCalledOnce();
     expect(tx.insert).toHaveBeenCalledOnce();
   });
+
+  it("credits points to the customer balance when the participation is registered", async () => {
+    const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
+    const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "points-token", prizeDescription: "40 pontos", rewardType: "points" as const, pointsAwarded: 40, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
+    const updated = { ...participation, customerId: customer.id, status: "redeemed" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
+    const participationUpdate = { set: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([updated]) };
+    const usageInsert = query([{ participationCount: 1 }]);
+    const balanceInsert = query([{ availablePoints: 70 }]);
+    const ledgerInsert = query([]);
+    const tx = {
+      select: vi.fn()
+        .mockReturnValueOnce(query([participation]))
+        .mockReturnValueOnce(query([{ countryCode: "55" }]))
+        .mockReturnValueOnce(query([customer]))
+        .mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }]))
+        .mockReturnValueOnce(query([{ availablePoints: 30 }]))
+        .mockReturnValueOnce(query([])),
+      insert: vi.fn().mockReturnValueOnce(usageInsert).mockReturnValueOnce(balanceInsert).mockReturnValueOnce(ledgerInsert),
+      update: vi.fn().mockReturnValue(participationUpdate),
+    };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+
+    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).resolves.toEqual({ participation: updated, customer });
+
+    expect(participationUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: "redeemed" }));
+    expect(balanceInsert.values).toHaveBeenCalledWith(expect.objectContaining({ partnerId: "partner-1", customerId: customer.id, availablePoints: 40 }));
+    expect(ledgerInsert.values).toHaveBeenCalledWith(expect.objectContaining({ partnerId: "partner-1", customerId: customer.id, participationId: participation.id, entryType: "earned", pointsDelta: 40, balanceAfter: 70 }));
+  });
 });
