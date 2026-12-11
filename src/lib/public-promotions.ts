@@ -162,9 +162,41 @@ export async function redeemParticipation(
       .limit(1);
     if (!promotion) throw new PublicPromotionNotFoundError();
 
-    const isPointsParticipation = participation.rewardType === "points" && participation.pointsAwarded > 0;
+    const isPointsParticipation = participation.rewardType === "points";
+    let creditedPoints = 0;
+    if (isPointsParticipation) {
+      await tx.insert(customerPointBalances).values({
+        partnerId: participation.partnerId,
+        customerId: customer.id,
+        availablePoints: 0,
+        createdAt: completedAt,
+        updatedAt: completedAt,
+      }).onConflictDoNothing({
+        target: [customerPointBalances.partnerId, customerPointBalances.customerId],
+      }).returning({ id: customerPointBalances.id });
+
+      const [currentBalance] = await tx.select({ availablePoints: customerPointBalances.availablePoints })
+        .from(customerPointBalances)
+        .where(and(eq(customerPointBalances.partnerId, participation.partnerId), eq(customerPointBalances.customerId, customer.id)))
+        .for("update")
+        .limit(1);
+      if (currentBalance) {
+        const [pendingRedemption] = await tx.select({ id: pointRedemptions.id })
+          .from(pointRedemptions)
+          .where(and(
+            eq(pointRedemptions.partnerId, participation.partnerId),
+            eq(pointRedemptions.customerId, customer.id),
+            eq(pointRedemptions.status, "pending"),
+          ))
+          .limit(1);
+        if (pendingRedemption) throw new ParticipationPointsRedemptionPendingError();
+        creditedPoints = Math.min(participation.pointsAwarded, 100 - currentBalance.availablePoints);
+      }
+    }
+
     const [updated] = await tx.update(participations).set({
       customerId: customer.id,
+      ...(isPointsParticipation ? { pointsAwarded: creditedPoints, prizeDescription: `${creditedPoints} pontos` } : {}),
       privacyAcceptedAt: completedAt,
       registeredAt: completedAt,
       status: isPointsParticipation ? "redeemed" : "pending_confirmation",
@@ -189,46 +221,22 @@ export async function redeemParticipation(
     }).returning();
     if (!usage) throw new ParticipationLimitReachedError();
 
-    if (isPointsParticipation) {
-      const [currentBalance] = await tx.select({ availablePoints: customerPointBalances.availablePoints })
-        .from(customerPointBalances)
-        .where(and(eq(customerPointBalances.partnerId, participation.partnerId), eq(customerPointBalances.customerId, customer.id)))
-        .for("update")
-        .limit(1);
-      if (currentBalance) {
-        const [pendingRedemption] = await tx.select({ id: pointRedemptions.id })
-          .from(pointRedemptions)
-          .where(and(
-            eq(pointRedemptions.partnerId, participation.partnerId),
-            eq(pointRedemptions.customerId, customer.id),
-            eq(pointRedemptions.status, "pending"),
-          ))
-          .limit(1);
-        if (pendingRedemption) throw new ParticipationPointsRedemptionPendingError();
-      }
-
-      const [balance] = await tx.insert(customerPointBalances).values({
-        partnerId: participation.partnerId,
-        customerId: customer.id,
-        availablePoints: participation.pointsAwarded,
-        createdAt: completedAt,
+    if (creditedPoints > 0) {
+      const [balance] = await tx.update(customerPointBalances).set({
+        availablePoints: sql`${customerPointBalances.availablePoints} + ${creditedPoints}`,
         updatedAt: completedAt,
-      }).onConflictDoUpdate({
-        target: [customerPointBalances.partnerId, customerPointBalances.customerId],
-        set: {
-          availablePoints: sql`${customerPointBalances.availablePoints} + ${participation.pointsAwarded}`,
-          updatedAt: completedAt,
-        },
-        where: sql`${customerPointBalances.availablePoints} + ${participation.pointsAwarded} <= 100`,
-      }).returning();
+      }).where(and(
+        eq(customerPointBalances.partnerId, participation.partnerId),
+        eq(customerPointBalances.customerId, customer.id),
+        sql`${customerPointBalances.availablePoints} + ${creditedPoints} <= 100`,
+      )).returning({ availablePoints: customerPointBalances.availablePoints });
       if (!balance) throw new ParticipationPointsLimitError();
-
       await tx.insert(customerPointsLedger).values({
         partnerId: participation.partnerId,
         customerId: customer.id,
         participationId: participation.id,
         entryType: "earned",
-        pointsDelta: participation.pointsAwarded,
+        pointsDelta: creditedPoints,
         balanceAfter: balance.availablePoints,
         description: "Pontos por participação na promoção",
         createdAt: completedAt,

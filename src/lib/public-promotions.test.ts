@@ -5,7 +5,7 @@ const { db } = vi.hoisted(() => ({ db: {} as Record<string, unknown> }));
 vi.mock("server-only", () => ({}));
 vi.mock("@/db", () => ({ getDb: () => db }));
 
-import { findPublicPromotion, scratchPromotion, redeemParticipation, ParticipationPointsLimitError, PublicPromotionNotFoundError } from "./public-promotions";
+import { findPublicPromotion, scratchPromotion, redeemParticipation, ParticipationPointsRedemptionPendingError, PublicPromotionNotFoundError } from "./public-promotions";
 
 const promotion = {
   id: "promotion-1", partnerId: "partner-1", title: "Quarta do chopp", prizeDescription: "Ganhe um chopp",
@@ -128,41 +128,14 @@ describe("public promotion flow", () => {
     expect(tx.insert).toHaveBeenCalledOnce();
   });
 
-  it("credits points to the customer balance when the participation is registered", async () => {
+  it("credits only the points that fit under the 100-point balance cap", async () => {
     const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
     const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "points-token", prizeDescription: "40 pontos", rewardType: "points" as const, pointsAwarded: 40, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
-    const updated = { ...participation, customerId: customer.id, status: "redeemed" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
+    const updated = { ...participation, customerId: customer.id, prizeDescription: "20 pontos", pointsAwarded: 20, status: "redeemed" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
     const participationUpdate = { set: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([updated]) };
+    const balanceUpdate = { set: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([{ availablePoints: 100 }]) };
+    const balanceBootstrap = query([]);
     const usageInsert = query([{ participationCount: 1 }]);
-    const balanceInsert = query([{ availablePoints: 70 }]);
-    const ledgerInsert = query([]);
-    const tx = {
-      select: vi.fn()
-        .mockReturnValueOnce(query([participation]))
-        .mockReturnValueOnce(query([{ countryCode: "55" }]))
-        .mockReturnValueOnce(query([customer]))
-        .mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }]))
-        .mockReturnValueOnce(query([{ availablePoints: 30 }]))
-        .mockReturnValueOnce(query([])),
-      insert: vi.fn().mockReturnValueOnce(usageInsert).mockReturnValueOnce(balanceInsert).mockReturnValueOnce(ledgerInsert),
-      update: vi.fn().mockReturnValue(participationUpdate),
-    };
-    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
-
-    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).resolves.toEqual({ participation: updated, customer });
-
-    expect(participationUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: "redeemed" }));
-    expect(balanceInsert.values).toHaveBeenCalledWith(expect.objectContaining({ partnerId: "partner-1", customerId: customer.id, availablePoints: 40 }));
-    expect(ledgerInsert.values).toHaveBeenCalledWith(expect.objectContaining({ partnerId: "partner-1", customerId: customer.id, participationId: participation.id, entryType: "earned", pointsDelta: 40, balanceAfter: 70 }));
-  });
-
-  it("does not commit participation or usage when an immediate points credit would exceed 100", async () => {
-    const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
-    const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "points-token", prizeDescription: "40 pontos", rewardType: "points" as const, pointsAwarded: 40, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
-    const updated = { ...participation, customerId: customer.id, status: "redeemed" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
-    const participationUpdate = { set: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([updated]) };
-    const usageInsert = query([{ participationCount: 1 }]);
-    const balanceInsert = query([]);
     const ledgerInsert = query([]);
     const tx = {
       select: vi.fn()
@@ -172,8 +145,58 @@ describe("public promotion flow", () => {
         .mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }]))
         .mockReturnValueOnce(query([{ availablePoints: 80 }]))
         .mockReturnValueOnce(query([])),
-      insert: vi.fn().mockReturnValueOnce(usageInsert).mockReturnValueOnce(balanceInsert).mockReturnValueOnce(ledgerInsert),
+      insert: vi.fn().mockReturnValueOnce(balanceBootstrap).mockReturnValueOnce(usageInsert).mockReturnValueOnce(ledgerInsert),
+      update: vi.fn().mockReturnValueOnce(participationUpdate).mockReturnValueOnce(balanceUpdate),
+    };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+
+    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).resolves.toEqual({ participation: updated, customer });
+
+    expect(participationUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ status: "redeemed" }));
+    expect(updated).toMatchObject({ prizeDescription: "20 pontos", pointsAwarded: 20, status: "redeemed" });
+    expect(balanceUpdate.set).toHaveBeenCalledOnce();
+    expect(ledgerInsert.values).toHaveBeenCalledWith(expect.objectContaining({ partnerId: "partner-1", customerId: customer.id, participationId: participation.id, entryType: "earned", pointsDelta: 20, balanceAfter: 100 }));
+  });
+
+  it("completes a points participation with zero credit when the balance is already 100", async () => {
+    const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
+    const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "points-token", prizeDescription: "40 pontos", rewardType: "points" as const, pointsAwarded: 40, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
+    const updated = { ...participation, customerId: customer.id, prizeDescription: "0 pontos", pointsAwarded: 0, status: "redeemed" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
+    const participationUpdate = { set: vi.fn().mockReturnThis(), where: vi.fn().mockReturnThis(), returning: vi.fn().mockResolvedValue([updated]) };
+    const usageInsert = query([{ participationCount: 1 }]);
+    const tx = {
+      select: vi.fn()
+        .mockReturnValueOnce(query([participation]))
+        .mockReturnValueOnce(query([{ countryCode: "55" }]))
+        .mockReturnValueOnce(query([customer]))
+        .mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }]))
+        .mockReturnValueOnce(query([{ availablePoints: 100 }]))
+        .mockReturnValueOnce(query([])),
+      insert: vi.fn().mockReturnValueOnce(query([])).mockReturnValueOnce(usageInsert),
       update: vi.fn().mockReturnValue(participationUpdate),
+    };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+
+    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).resolves.toMatchObject({ participation: updated, customer });
+
+    expect(participationUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ pointsAwarded: 0, prizeDescription: "0 pontos", status: "redeemed" }));
+    expect(tx.update).toHaveBeenCalledOnce();
+    expect(tx.insert).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not commit a registration while a points redemption is pending", async () => {
+    const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
+    const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "points-token", prizeDescription: "40 pontos", rewardType: "points" as const, pointsAwarded: 40, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
+    const tx = {
+      select: vi.fn()
+        .mockReturnValueOnce(query([participation]))
+        .mockReturnValueOnce(query([{ countryCode: "55" }]))
+        .mockReturnValueOnce(query([customer]))
+        .mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }]))
+        .mockReturnValueOnce(query([{ availablePoints: 80 }]))
+        .mockReturnValueOnce(query([{ id: "redemption-1" }])),
+      insert: vi.fn().mockReturnValue(query([])),
+      update: vi.fn(),
     };
     let transactionCommitted = false;
     db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => {
@@ -182,10 +205,10 @@ describe("public promotion flow", () => {
       return result;
     });
 
-    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).rejects.toBeInstanceOf(ParticipationPointsLimitError);
+    await expect(redeemParticipation("points-token", { name: "Ana", phone: "11999999999" })).rejects.toBeInstanceOf(ParticipationPointsRedemptionPendingError);
 
     expect(transactionCommitted).toBe(false);
-    expect(tx.insert).toHaveBeenCalledTimes(2);
-    expect(ledgerInsert.values).not.toHaveBeenCalled();
+    expect(tx.update).not.toHaveBeenCalled();
+    expect(tx.insert).toHaveBeenCalledOnce();
   });
 });

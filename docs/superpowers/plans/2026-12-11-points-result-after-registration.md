@@ -62,9 +62,9 @@
 - Modificar testes de serviço e rota.
 
 - [x] Adicionar teste RED provando que cadastro de prêmio em pontos soma saldo, cria ledger e conclui a participação.
-- [x] Registrar saldo e ledger na mesma transação, mantendo teto 100 e guardas de resgate pendente.
+- [x] Registrar no mesmo transaction o saldo disponível até 100, refletir o crédito efetivo na participação/ledger e manter o bloqueio de resgate pendente.
 - [x] Preservar status de confirmação para prêmio principal.
-- [ ] Confirmar regra de overflow acima de 100 com a pessoa usuária.
+- [x] Creditar só o espaço restante até 100; com saldo cheio, concluir com 0 pontos.
 
 ### Task 4: Verificar integração e preparar PR para staging
 
