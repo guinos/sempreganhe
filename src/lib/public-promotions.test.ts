@@ -114,18 +114,38 @@ describe("public promotion flow", () => {
 
   it("reuses the customer within the same partner when redeeming", async () => {
     const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
-  const participation = { id: "participation-1", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "token-1", prizeDescription: "Ganhe um chopp", rewardType: "main_prize" as const, pointsAwarded: 0, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
+    const participation = { id: "participation-1", partnerId: "partner-1", promotionId: "promotion-1", customerId: null, publicToken: "token-1", prizeDescription: "Ganhe um chopp", rewardType: "main_prize" as const, pointsAwarded: 0, privacyAcceptedAt: null, scrapedAt: new Date(), registeredAt: null, status: "pending_registration" as const, createdAt: new Date(), updatedAt: new Date() };
     const updated = { ...participation, customerId: customer.id, status: "pending_confirmation" as const, registeredAt: new Date(), privacyAcceptedAt: new Date() };
+    const participationSelect = query([participation]);
     const tx = {
-      select: vi.fn().mockReturnValueOnce(query([participation])).mockReturnValueOnce(query([{ countryCode: "55" }])).mockReturnValueOnce(query([customer])).mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }])),
+      select: vi.fn().mockReturnValueOnce(participationSelect).mockReturnValueOnce(query([{ countryCode: "55" }])).mockReturnValueOnce(query([customer])).mockReturnValueOnce(query([{ maxParticipationsPerCustomer: 1 }])),
       insert: vi.fn().mockReturnValue(query([{ participationCount: 1 }])),
       update: vi.fn().mockReturnValue(query([updated])),
     };
     db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
 
     await expect(redeemParticipation("token-1", { name: "Ana", phone: "11999999999" })).resolves.toEqual({ participation: updated, customer });
+    expect(participationSelect.for).toHaveBeenCalledWith("update");
     expect(tx.update).toHaveBeenCalledOnce();
     expect(tx.insert).toHaveBeenCalledOnce();
+  });
+
+  it("returns the persisted result without repeating credit on a registration retry", async () => {
+    const customer = { id: "customer-1", partnerId: "partner-1", name: "Ana", phone: "11999999999", createdAt: new Date(), updatedAt: new Date() };
+    const participation = { id: "participation-points", partnerId: "partner-1", promotionId: "promotion-1", customerId: customer.id, publicToken: "points-token", prizeDescription: "20 pontos", rewardType: "points" as const, pointsAwarded: 20, privacyAcceptedAt: new Date(), scrapedAt: new Date(), registeredAt: new Date(), status: "redeemed" as const, createdAt: new Date(), updatedAt: new Date() };
+    const participationSelect = query([participation]);
+    const tx = {
+      select: vi.fn().mockReturnValueOnce(participationSelect).mockReturnValueOnce(query([customer])),
+      insert: vi.fn(),
+      update: vi.fn(),
+    };
+    db.transaction = vi.fn(async (callback: (transaction: typeof tx) => unknown) => callback(tx));
+
+    await expect(redeemParticipation("points-token", { name: "Outra pessoa", phone: "11988887777" })).resolves.toEqual({ participation, customer });
+
+    expect(participationSelect.for).toHaveBeenCalledWith("update");
+    expect(tx.insert).not.toHaveBeenCalled();
+    expect(tx.update).not.toHaveBeenCalled();
   });
 
   it("credits only the points that fit under the 100-point balance cap", async () => {

@@ -18,6 +18,7 @@ Manter a raspagem antes do formulário, mas só revelar o prêmio depois que o c
 - Pontos são creditados imediatamente após o cadastro, sem aprovação do parceiro; créditos são limitados ao espaço disponível até 100, e a participação/ledger refletem a quantidade efetivamente creditada.
 - O cadastro de participação permanece com nome e telefone; não será exigida a criação de conta como condição para raspar.
 - Resgate pendente impede novo cadastro com pontos até sua resolução; aprovação/resgate de prêmio principal, limites por cliente, teto de 100 pontos e escopo por parceiro permanecem inalterados.
+- Participações de pontos concluídas aparecem como pontos creditados nos painéis; não contam como prêmio resgatado nem partner visitado.
 - O link usa o caminho relativo `/customer`, para abrir o domínio do ambiente atual em staging e produção.
 - Nenhuma migração de banco é necessária.
 

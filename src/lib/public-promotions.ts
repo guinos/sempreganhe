@@ -120,7 +120,10 @@ export async function redeemParticipation(
   completedAt = new Date(),
 ): Promise<{ participation: Participation; customer: typeof customers.$inferSelect }> {
   return getDb().transaction(async (tx) => {
-    const [participation] = await tx.select().from(participations).where(eq(participations.publicToken, publicToken)).limit(1);
+    const [participation] = await tx.select().from(participations)
+      .where(eq(participations.publicToken, publicToken))
+      .for("update")
+      .limit(1);
     if (!participation) throw new ParticipationNotFoundError();
     if (participation.status === "rejected") throw new ParticipationRejectedError();
     if ((participation.status === "pending_confirmation" || participation.status === "redeemed") && participation.customerId) {
