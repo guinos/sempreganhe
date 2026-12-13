@@ -26,7 +26,7 @@ export default function CustomerPage() {
   const [saving, setSaving] = useState(false);
 
   async function loadDashboard() {
-    const response = await fetch("/api/customer/dashboard");
+    const response = await fetch("/api/customer/dashboard", { cache: "no-store" });
     if (response.ok) setDashboard(await response.json() as Dashboard);
   }
 
